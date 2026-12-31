@@ -1,0 +1,73 @@
+name: Build Minecraft Mod from ZIP
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Скачать репозиторий
+        uses: actions/checkout@v4
+
+      - name: Установить Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          # ВАЖНО! Выбери версию Java под твой Minecraft:
+          # 21 — для MC 1.20.5 и выше (1.21+)
+          # 17 — для MC 1.18 – 1.20.4
+          # 8  — для MC 1.16.5 и ниже
+          java-version: '21'
+
+      - name: Распаковать архив и собрать мод
+        run: |
+          mkdir -p extracted_mod
+          
+          # Распаковываем любой .zip архив из корня репозитория
+          FOUND_ZIP=false
+          for f in *.zip; do
+            if [ -e "$f" ]; then
+              echo "Распаковка $f..."
+              unzip -o "$f" -d extracted_mod
+              FOUND_ZIP=true
+            fi
+          done
+
+          if [ "$FOUND_ZIP" = false ]; then
+            echo "Ошибка: .zip архив не найден в корне репозитория!"
+            exit 1
+          fi
+
+          # Ищем build.gradle внутри распакованного архива
+          GRADLE_FILE=$(find extracted_mod -maxdepth 4 \( -name "build.gradle" -o -name "build.gradle.kts" \) | head -n 1)
+          if [ -z "$GRADLE_FILE" ]; then
+            echo "Ошибка: файл build.gradle не найден внутри архива!"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$GRADLE_FILE")
+          echo "Папка проекта: $PROJECT_DIR"
+          cd "$PROJECT_DIR"
+
+          # Запускаем сборку (через gradlew, если он есть, или системный gradle)
+          if [ -f "gradlew" ] && [ -f "gradle/wrapper/gradle-wrapper.jar" ]; then
+            sed -i 's/\r$//' gradlew
+            chmod +x gradlew
+            ./gradlew build
+          else
+            echo "gradlew не найден, используем системный gradle..."
+            gradle build
+          fi
+
+          # Копируем все собранные .jar файлы в отдельную папку
+          mkdir -p "$GITHUB_WORKSPACE/output_jars"
+          find "$GITHUB_WORKSPACE/extracted_mod" -path "*/build/libs/*.jar" -exec cp {} "$GITHUB_WORKSPACE/output_jars/" \;
+
+      - name: Загрузить готовый JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: minecraft-mod-jar
+          path: output_jars/*.jar
